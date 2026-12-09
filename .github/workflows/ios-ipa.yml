@@ -7,16 +7,15 @@ name: iOS IPA
 # Team cannot sign push (aps-environment). mDone does not use push.
 #
 # The runner has no Apple ID, so the documented `-allowProvisioningUpdates`
-# login cannot run here. The Xcode build signs ad-hoc with an empty
-# entitlements file (`CODE_SIGN_IDENTITY=-`, manual style, empty team), the
-# same idea as the macOS test job: an App Group needs a provisioning profile,
-# which ad-hoc signing cannot have, and that would fail the build. After the
-# build, codesign stamps the no-push entitlements (app group included, push
-# left out) onto the app and the widget. The IPA still has no profile, so
-# install it with Sideloadly, AltStore, or Xcode, which re-sign it with your
-# team. `com.mdone` is registered to mDone's team; set bundle_prefix to the
-# MDONE_BUNDLE_PREFIX in your Config/Local.xcconfig or Apple will reject the
-# bundle id when you re-sign.
+# login cannot run here. The iOS device SDK also rejects an ad-hoc identity
+# inside xcodebuild ("Ad Hoc code signing is not allowed with SDK 'iOS 26.5'"),
+# so the Xcode build is unsigned (`CODE_SIGNING_ALLOWED=NO`). Afterwards the
+# codesign tool, which does not have that SDK ban, stamps the no-push
+# entitlements (app group included, push left out) onto the app and the widget.
+# The IPA still has no provisioning profile, so install it with Sideloadly,
+# AltStore, or Xcode, which re-sign it with your team. `com.mdone` is
+# registered to mDone's team; set bundle_prefix to the MDONE_BUNDLE_PREFIX in
+# your Config/Local.xcconfig or Apple will reject the bundle id when you re-sign.
 on:
   push:
     branches: [main]
@@ -59,14 +58,9 @@ jobs:
             exit 1
           fi
 
-          # Empty entitlements so the ad-hoc build does not ask for an App
-          # Group profile. Package IPA replaces them with the no-push set.
-          cat > "$RUNNER_TEMP/empty.entitlements" <<'EOF'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict></dict></plist>
-          EOF
-
+          # Unsigned on purpose. CODE_SIGN_IDENTITY=- is ad hoc, and the iOS
+          # device SDK refuses that inside xcodebuild. codesign in the next
+          # step applies the no-push entitlements.
           xcodebuild \
             -project mDone.xcodeproj \
             -scheme mDone \
@@ -74,11 +68,12 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            CODE_SIGN_IDENTITY=- \
+            CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
             CODE_SIGN_STYLE=Manual \
-            DEVELOPMENT_TEAM= \
-            "CODE_SIGN_ENTITLEMENTS=$RUNNER_TEMP/empty.entitlements" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
             MDONE_BUNDLE_PREFIX="$MDONE_BUNDLE_PREFIX" \
             MDONE_IOS_ENTITLEMENTS=mDone/mDone-NoPush.entitlements \
             build | tee xcodebuild.log
